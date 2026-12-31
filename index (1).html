@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ali-H*Ckr-ROom</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;900&family=Rajdhani:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--c:#00f0ff;--p:#ff2bd6}
+body.red{--c:#ff3864;--p:#ff9e00}body.gold{--c:#f9f002;--p:#00f0ff}body.blue{--c:#39ff14;--p:#b026ff}
+body{margin:0;min-height:100vh;box-sizing:border-box;padding:18px 10px;text-align:center;color:#eafcff;font-family:Rajdhani,system-ui,sans-serif;background:linear-gradient(#ffffff09 1px,transparent 1px) 0 0/100% 28px,linear-gradient(90deg,#ffffff09 1px,transparent 1px) 0 0/28px 100%,radial-gradient(circle at 50% -10%,#3a0a55,#05020c 65%)}
+h1{font:900 23px Orbitron,sans-serif;color:#fff;text-shadow:0 0 6px var(--c),0 0 18px var(--c),3px 0 14px var(--p)}
+input,button,select{font:700 15px Rajdhani,system-ui,sans-serif;margin:5px;padding:11px 18px;color:#fff;background:#0b0617;border:1px solid var(--c);clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px)}
+button{background:linear-gradient(100deg,var(--p),var(--c));color:#05020c;border:0}
+#join,#room{max-width:460px;margin:auto;padding:16px 6px;border:1px solid var(--p);border-radius:18px;background:#0a0516cc;box-shadow:0 0 22px var(--p),inset 0 0 22px #00000080}
+#seats{display:grid;grid-template-columns:repeat(5,1fr);gap:14px 4px;margin:8px 0 18px}
+.s{font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;cursor:pointer}
+.a{width:48px;height:48px;margin:6px auto;border-radius:50%;border:2px solid var(--c);display:flex;align-items:center;justify-content:center;font:900 16px Orbitron,sans-serif;background:#10081f;box-shadow:0 0 8px var(--c),inset 0 0 8px var(--c),0 0 0 calc(var(--v,0)*6px) var(--p),0 0 calc(var(--v,0)*28px) calc(var(--v,0)*12px) var(--p);transition:box-shadow .1s}
+.e .a{opacity:.35;border-color:var(--p);box-shadow:none}
+.hide,#join.hide,#room.hide{display:none}
+#list div{margin:6px;font-size:15px}
+</style></head><body>
+<h1>⚡ Ali-H*Ckr-ROom ⚡</h1>
+<div id="join">
+<input id="name" maxlength="14" placeholder="Apna naam"><br><input id="token" maxlength="12" placeholder="Token"><p id="note">Token room owner se lein</p>
+<button id="go">Room join karein</button>
+</div>
+<div id="room" class="hide">
+<div id="seats"></div>
+<button id="mic">🎤 Mic ON</button>
+<button id="share">WhatsApp share</button>
+<button id="leave">Leave</button>
+<div id="staff" class="hide">
+<h3>🛡 Admin Panel</h3>
+<button id="gen">+ Login Token banayen</button><div id="list"></div>
+<button id="lock">🔓 Lock</button>
+<select id="theme"><option value="">Neon Cyan</option><option value="red">Neon Red</option><option value="gold">Neon Yellow</option><option value="blue">Neon Green</option></select>
+</div>
+<div id="dj" class="hide">🎵 Music: <input type="file" id="file" accept="audio/*"><button id="stop">Stop</button></div>
+</div>
+<p id="msg"></p>
+<script>
+const $=i=>document.getElementById(i);
+const get=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+const set=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+const rand=()=>Math.random().toString(36).slice(2,10);
+let code=new URLSearchParams(location.search).get('r');
+const owner=!code||code===get('mine');
+if(!code){code=get('mine')||rand();set('mine',code)}
+const hostId='alihckr-'+code, uid=get('uid')||rand(); set('uid',uid);
+if(owner){$('go').textContent='Apna room kholein';try{history.replaceState(null,'','?r='+code)}catch(e){}}
+$('name').value=get('name')||'';
+let peer,ctx,mic,out,micGain,music,hostConn,me,micOn=true,left=false;
+let state={seats:[],locked:false,theme:''};
+const conns={},calls={},auds={},meters={},banned=new Set();
+let tokens={};try{tokens=JSON.parse(get('tokens'))||{}}catch(e){}
+if(owner){$('token').className='hide';$('note').className='hide'}
+const save=()=>set('tokens',JSON.stringify(tokens));
+function keys(){
+  $('list').replaceChildren(...Object.entries(state.tokens||{}).map(([t,u])=>{
+    const d=document.createElement('div'),c=document.createElement('button'),x=document.createElement('button');
+    d.textContent=t+(u?' (used)':' (new)');c.textContent='Copy';x.textContent='Delete';
+    c.onclick=()=>navigator.clipboard.writeText(t);x.onclick=()=>act({cmd:'del',t});
+    d.append(c,x);return d;
+  }));
+}
+$('gen').onclick=()=>act({cmd:'gen'});
+const say=t=>$('msg').textContent=t;
+const seat=id=>state.seats.find(s=>s&&s.id===id);
+
+function meter(id,stream){
+  const a=ctx.createAnalyser();a.fftSize=256;
+  ctx.createMediaStreamSource(stream).connect(a);meters[id]=a;
+}
+setInterval(()=>{
+  for(const id in meters){
+    const d=new Uint8Array(128);meters[id].getByteFrequencyData(d);
+    const el=document.querySelector('[data-id="'+id+'"] .a'), s=seat(id);
+    if(el)el.style.setProperty('--v',s&&!s.muted?Math.min(1,d.reduce((x,y)=>x+y)/5000):0);
+  }
+},100);
+
+$('go').onclick=async()=>{
+  const name=$('name').value.trim();
+  if(!name)return say('Pehle naam likhein');
+  if(!location.protocol.startsWith('http')||location.hostname.endsWith('claudeusercontent.com'))return say('Yeh sirf preview hai. File ko Netlify par upload karke us link se kholein.');
+  set('name',name);$('go').disabled=true;say('Connect ho raha hai...');
+  try{
+    mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+  }catch(e){$('go').disabled=false;return say('Mic ki permission dein (https link zaroori hai)')}
+  ctx=new AudioContext();ctx.resume();
+  out=mic;
+  if(owner){
+    const dest=ctx.createMediaStreamDestination();
+    micGain=ctx.createGain();
+    ctx.createMediaStreamSource(mic).connect(micGain).connect(dest);
+    out=dest.stream;outNode=dest;
+  }
+  peer=owner?new Peer(hostId):new Peer();
+  peer.on('error',e=>{
+    console.warn(e.type,e.message);
+    if(e.type==='peer-unavailable'){if(!owner&&!seat(me))say('Room band hai. Owner ke aane ka intezar karein');return}
+    if(e.type==='unavailable-id'){say('Purana session band ho raha hai, 10 second mein dobara...');return setTimeout(()=>location.reload(),10000)}
+    say('Error: '+e.type);
+  });
+  peer.on('disconnected',()=>{if(!left&&!peer.destroyed)setTimeout(()=>{if(!peer.destroyed&&peer.disconnected)peer.reconnect()},2000)});
+  peer.on('call',c=>{let n=0;const t=setInterval(()=>{if(seat(c.peer)){clearInterval(t);c.answer(out);wire(c)}else if(++n>25){clearInterval(t);c.close()}},200)});
+  peer.on('open',id=>{
+    me=id;meter(id,mic);
+    $('join').className='hide';$('room').className='';say('');
+    if(owner){
+      state.seats=Array(15).fill(null);
+      state.seats[0]={id,uid,name,admin:true,muted:false};
+      peer.on('connection',accept);sync();
+    }else{
+      hostConn=peer.connect(hostId,{metadata:{name,uid,token:$('token').value.trim().toUpperCase()}});
+      hostConn.on('data',d=>{
+        if(d.kick)return end(d.kick);
+        state=d;render();mesh();
+      });
+      hostConn.on('close',()=>end('Room band ho gaya'));
+    }
+  });
+};
+
+/* host side */
+function accept(c){
+  c.on('open',()=>{
+    const i=state.seats.indexOf(null), m=c.metadata||{};
+    const t=String(m.token), ok=Object.hasOwn(tokens,t)&&(!tokens[t]||tokens[t]===m.uid);
+    const no=!ok?'Token ghalat hai. Owner se token lein':banned.has(m.uid)?'Aap ko nikala gaya hai':state.locked?'Room locked hai':i<0?'Room full hai (15/15)':'';
+    if(no){c.send({kick:no});setTimeout(()=>c.close(),500);return}
+    conns[c.peer]=c;tokens[t]=m.uid;save();
+    state.seats[i]={id:c.peer,uid:m.uid,name:String(m.name).slice(0,14),admin:false,muted:false};
+    sync();
+  });
+  c.on('data',d=>command(c.peer,d));
+  c.on('close',()=>drop(c.peer));
+}
+function drop(id){
+  delete conns[id];
+  state.seats=state.seats.map(s=>s&&s.id===id?null:s);sync();
+}
+function command(from,d){
+  const by=seat(from);if(!by)return;
+  if(d.cmd==='self'){if(!by.forced){by.muted=!!d.muted;sync()}return}
+  if(!by.admin)return;
+  if(d.cmd==='gen'){
+    const t=Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[n%32]).join('');
+    tokens[t]='';save();
+  }
+  if(d.cmd==='del'&&Object.hasOwn(tokens,d.t)){
+    const p=tokens[d.t]&&state.seats.find(q=>q&&q.uid===tokens[d.t]);
+    if(p&&p.admin&&from!==hostId)return;
+    delete tokens[d.t];save();
+    if(p)return command(hostId,{cmd:'kick',id:p.id});
+  }
+  if(d.cmd==='lock')state.locked=!state.locked;
+  if(d.cmd==='theme')state.theme=d.value;
+  const t=seat(d.id);
+  if(t&&t.id!==hostId){
+    const boss=from===hostId;
+    if(d.cmd==='admin'&&boss)t.admin=!t.admin;
+    if(boss||!t.admin){
+      if(d.cmd==='mute'){t.forced=!t.forced;t.muted=t.forced}
+      if(d.cmd==='kick'){
+        banned.add(t.uid);const c=conns[t.id];
+        if(c){c.send({kick:'Admin ne aap ko nikal diya'});setTimeout(()=>c.close(),500)}
+        return drop(t.id);
+      }
+    }
+  }
+  sync();
+}
+function sync(){
+  for(const id in conns){const p=seat(id);conns[id].send({seats:state.seats,locked:state.locked,theme:state.theme,tokens:p&&p.admin?tokens:{}})}
+  state.tokens=tokens;render();mesh();
+}
+const act=d=>owner?command(me,d):hostConn.send(d);
+
+/* audio */
+function mesh(){
+  for(const s of state.seats)
+    if(s&&s.id!==me&&!calls[s.id]&&me>s.id)wire(peer.call(s.id,out));
+  for(const id in calls)if(!seat(id))calls[id].close();
+  apply();
+}
+function wire(c){
+  const id=c.peer;calls[id]=c;
+  c.on('stream',st=>{
+    if(auds[id])return;
+    const a=auds[id]=new Audio();a.srcObject=st;apply();
+    a.play().catch(()=>{say('Awaz ke liye screen par tap karein');document.addEventListener('click',()=>{a.play();say('')},{once:true})});
+    meter(id,st);
+  });
+  c.on('close',()=>{if(auds[id])auds[id].srcObject=null;delete auds[id];delete calls[id];delete meters[id]});
+}
+function apply(){
+  for(const id in auds){const s=seat(id);auds[id].muted=!s||(s.muted&&id!==hostId)}
+  const s=seat(me);if(!s)return;
+  const live=micOn&&!s.forced;
+  if(owner)micGain.gain.value=live?1:0;else mic.getAudioTracks()[0].enabled=live;
+  $('mic').textContent=s.forced?'🔇 Admin ne mute kiya':live?'🎤 Mic ON':'🔇 Mic OFF';
+}
+
+function render(){
+  const s=seat(me);if(!s)return;
+  document.body.className=state.theme;$('theme').value=state.theme;
+  $('staff').className=s.admin?'':'hide';$('dj').className=owner?'':'hide';keys();
+  $('lock').textContent=state.locked?'🔒 Unlock':'🔓 Lock';
+  $('seats').replaceChildren(...state.seats.map((p,i)=>{
+    const d=document.createElement('div'),a=document.createElement('div'),n=document.createElement('div');
+    d.className='s'+(p?'':' e');a.className='a';
+    a.textContent=p?(p.muted?'🔇':p.name[0].toUpperCase()):i+1;
+    n.textContent=p?(p.id===hostId?'👑':p.admin?'🛡':'')+p.name:'Khali';
+    if(p){d.dataset.id=p.id;d.onclick=()=>menu(p)}
+    d.append(a,n);return d;
+  }));
+}
+function menu(p){
+  const s=seat(me);
+  if(!s.admin||p.id===me||p.id===hostId||(p.admin&&!owner))return;
+  const x=prompt(p.name+'\n1 = Mute/Unmute\n2 = Kick'+(owner?'\n3 = Admin banayen/hatayen':''));
+  const cmd={1:'mute',2:'kick',3:'admin'}[x];
+  if(cmd)act({cmd,id:p.id});
+}
+
+$('mic').onclick=()=>{
+  const s=seat(me);if(!s||s.forced)return;
+  micOn=!micOn;act({cmd:'self',muted:!micOn});apply();
+};
+$('lock').onclick=()=>act({cmd:'lock'});
+$('theme').onchange=e=>act({cmd:'theme',value:e.target.value});
+function stop(){if(music){music.pause();music.node.disconnect();music=null}}
+$('stop').onclick=stop;
+$('file').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;stop();
+  music=new Audio(URL.createObjectURL(f));music.loop=true;
+  const node=music.node=ctx.createGain();node.gain.value=.35;
+  ctx.createMediaElementSource(music).connect(node);
+  node.connect(ctx.destination);
+  node.connect(outNode);
+  music.play();
+};
+let outNode;
+$('share').onclick=()=>open('https://wa.me/?text='+encodeURIComponent('Ali-H*Ckr-ROom join karein: '+location.origin+location.pathname+'?r='+code));
+function end(t){if(left)return;left=true;peer.destroy();mic.getTracks().forEach(x=>x.stop());stop();$('room').className='hide';say(t)}
+$('leave').onclick=()=>{end('Aap room se nikal gaye');setTimeout(()=>location.reload(),1200)};
+</script></body></html>
